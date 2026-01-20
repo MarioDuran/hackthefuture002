@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8"/>
+    <title>Logic Gatekeeper — Firewall Protocol</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"/>
+    <style>
+        :root { 
+            --bg: #050505; 
+            --panel: #0a0a0a; 
+            --glow: #00ff7f; 
+            --accent: #00d4ff; 
+            --warn: #ffd700;
+            --error: #ff3333;
+            --text: #e0e0e0;
+        }
+        
+        html, body { 
+            height: 100%; margin: 0; background: var(--bg); 
+            font-family: "Courier New", monospace; color: var(--text); overflow: hidden; 
+        }
+
+        .game-container {
+            height: 100vh; display: flex; flex-direction: column;
+            align-items: center; padding: 20px; box-sizing: border-box;
+            background-image: linear-gradient(0deg, rgba(0,255,127,0.03) 1px, transparent 1px),
+                              linear-gradient(90deg, rgba(0,255,127,0.03) 1px, transparent 1px);
+            background-size: 40px 40px;
+        }
+
+        /* HEADER & STATS */
+        .header {
+            width: 100%; max-width: 800px; display: flex; justify-content: space-between;
+            margin-bottom: 20px; border: 1px solid var(--glow); padding: 15px;
+            background: var(--panel); box-shadow: 0 0 15px rgba(0,255,127,0.1);
+        }
+        .stat-box span { font-size: 10px; color: var(--glow); display: block; opacity: 0.7; }
+        .stat-val { font-size: 20px; font-weight: bold; color: var(--glow); }
+
+        /* PROTOCOL AREA (The Rule) */
+        .protocol-display {
+            width: 100%; max-width: 800px; background: #111; border-left: 5px solid var(--accent);
+            padding: 20px; margin-bottom: 20px; box-sizing: border-box;
+            min-height: 100px; display: flex; flex-direction: column; justify-content: center;
+        }
+        .protocol-label { font-size: 12px; color: var(--accent); margin-bottom: 8px; font-weight: bold; }
+        #current-rule { 
+            font-size: 22px; color: #fff; letter-spacing: 0.5px; 
+            text-shadow: 0 0 5px var(--accent); line-height: 1.3;
+            word-break: break-word;
+        }
+
+        /* INSPECTION ZONE */
+        .inspection-zone {
+            flex-grow: 1; width: 100%; max-width: 800px; display: flex; gap: 20px;
+            align-items: stretch; margin-bottom: 20px;
+        }
+
+        .packet-card {
+            flex: 1; background: var(--panel); border: 1px solid #333;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            position: relative; overflow: hidden;
+        }
+        .packet-visual {
+            font-size: 60px; margin-bottom: 20px; filter: drop-shadow(0 0 10px currentColor);
+        }
+        .packet-attr {
+            width: 80%; display: flex; justify-content: space-between;
+            padding: 8px 0; border-bottom: 1px solid #222; font-size: 18px;
+        }
+        .attr-key { color: #888; }
+        .attr-val { font-weight: bold; }
+
+        /* CONTROLS */
+        .controls {
+            width: 100%; max-width: 800px; display: grid; grid-template-columns: 1fr 1fr; gap: 20px;
+            padding-bottom: 20px;
+        }
+        .btn {
+            padding: 20px; font-family: inherit; font-size: 22px; font-weight: bold;
+            cursor: pointer; border: none; transition: 0.2s; text-transform: uppercase;
+        }
+        .btn-deny { background: rgba(255, 51, 51, 0.1); color: var(--error); border: 2px solid var(--error); }
+        .btn-deny:hover { background: var(--error); color: #000; box-shadow: 0 0 20px var(--error); }
+        .btn-allow { background: rgba(0, 255, 127, 0.1); color: var(--glow); border: 2px solid var(--glow); }
+        .btn-allow:hover { background: var(--glow); color: #000; box-shadow: 0 0 20px var(--glow); }
+
+        /* OVERLAYS */
+        .overlay {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.95);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 100; text-align: center;
+        }
+        
+        /* Updated Button Style with Blur/Glow */
+        .btn-start {
+            padding: 15px 40px; 
+            background: transparent; 
+            border: 2px solid var(--glow);
+            color: var(--glow); 
+            font-size: 24px; 
+            cursor: pointer; 
+            font-family: inherit; 
+            margin-top: 20px;
+            transition: all 0.3s ease;
+            
+            /* The blurry neon effect */
+            text-shadow: 0 0 10px var(--glow);
+            box-shadow: 0 0 15px rgba(0, 255, 127, 0.2);
+            filter: drop-shadow(0 0 5px var(--glow));
+        }
+        .btn-start:hover { 
+            background: var(--glow); 
+            color: #000; 
+            box-shadow: 0 0 40px var(--glow);
+            text-shadow: none;
+        }
+
+        .feedback {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            font-size: 80px; font-weight: bold; pointer-events: none; opacity: 0; z-index: 50; white-space: nowrap;
+        }
+        @keyframes feedAnim {
+            0% { opacity: 0; transform: translate(-50%, -50%) scale(0.5); }
+            50% { opacity: 1; transform: translate(-50%, -50%) scale(1.2); }
+            100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+        }
+        .animate-feedback { animation: feedAnim 0.6s ease-out forwards; }
+
+        .shake { animation: shake 0.3s; }
+        @keyframes shake { 0%, 100% {transform:translateX(0)} 25% {transform:translateX(-10px)} 75% {transform:translateX(10px)} }
+
+        /* Responsive text for complex rules */
+        @media (max-width: 600px) {
+            #current-rule { font-size: 16px; }
+            .packet-visual { font-size: 40px; }
+        }
+
+        /* SCORE BOARD STYLES */
+        .results-area {
+            display: none; 
+            width: 100%; 
+            flex-direction: column; 
+            align-items: center;
+        }
+        .score-board {
+            margin-top: 20px; width: 100%; max-width: 400px;
+            background: rgba(10, 10, 10, 0.8); border: 1px solid #333;
+            padding: 15px; border-radius: 8px; text-align: left;
+            max-height: 200px; overflow-y: auto;
+            margin-bottom: 20px;
+        }
+        .score-row {
+            display: flex; justify-content: space-between;
+            padding: 5px 0; border-bottom: 1px solid #222; font-size: 14px; color: #888;
+        }
+        .score-row.latest { color: var(--glow); font-weight: bold; border-bottom: 1px solid var(--glow); }
+        .high-score-display {
+            font-size: 18px; color: var(--warn); margin-bottom: 10px; font-weight: bold; margin-top: 10px;
+        }
+        
+        /* Custom scrollbar */
+        .score-board::-webkit-scrollbar { width: 5px; }
+        .score-board::-webkit-scrollbar-track { background: #000; }
+        .score-board::-webkit-scrollbar-thumb { background: #333; }
+    </style>
+</head>
+<body>
+
+<div class="game-container">
+    <div class="header">
+        <div class="stat-box"><span>SEC_SCORE</span><div class="stat-val" id="score">0000</div></div>
+        <div class="stat-box"><span>TIME_REMAINING</span><div class="stat-val" id="timer">60s</div></div>
+        <div class="stat-box"><span>SYSTEM_PHASE</span><div class="stat-val" id="level" style="color: var(--accent)">INIT</div></div>
+    </div>
+
+    <div class="protocol-display">
+        <div class="protocol-label">ACTIVE_PYTHON_PROTOCOL:</div>
+        <div id="current-rule">Esperando sistema...</div>
+    </div>
+
+    <div class="inspection-zone">
+        <div class="packet-card" id="packet-display">
+            <div id="packet-visual" class="packet-visual">📦</div>
+            <div class="packet-attr"><span class="attr-key">id:</span> <span class="attr-val" id="val-id">#0000</span></div>
+            <div class="packet-attr"><span class="attr-key">tipo:</span> <span class="attr-val" id="val-type">---</span></div>
+            <div class="packet-attr"><span class="attr-key">valor:</span> <span class="attr-val" id="val-num">0</span></div>
+            <div class="packet-attr"><span class="attr-key">color:</span> <span class="attr-val" id="val-color">---</span></div>
+            <div class="packet-attr"><span class="attr-key">seguro:</span> <span class="attr-val" id="val-bool">---</span></div>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button class="btn btn-deny" onclick="processDecision(false)">[Bloquear]</button>
+        <button class="btn btn-allow" onclick="processDecision(true)">[Permitir]</button>
+    </div>
+</div>
+
+<div id="feedback-ui" class="feedback"></div>
+
+<div id="overlay" class="overlay">
+    <h1 style="font-size: 48px; color: var(--glow); margin-bottom: 10px;">LOGIC GATEKEEPER</h1>
+    
+    <div id="intro-text"></div>
+
+    <div id="results-area" class="results-area">
+        <div style="font-size: 24px; margin-bottom: 5px;">
+            PUNTUACIÓN FINAL: <span id="final-score" style="color: var(--accent);">0</span>
+        </div>
+        <div class="high-score-display">RÉCORD SESIÓN: <span id="max-score">0</span></div>
+        
+        <div class="score-board" id="score-list">
+            </div>
+    </div>
+
+    <button class="btn-start" onclick="initGame()">INICIAR PROTOCOLO</button>
+</div>
+
+<script>
+    const COLORS = ["'verde'", "'azul'", "'rojo'", "'oro'"];
+    const TYPES = ["'Data'", "'Virus'", "'Admin'", "'Null'"];
+    const EMOJIS = { "'Data'": "📄", "'Virus'": "👾", "'Admin'": "🔑", "'Null'": "💀" };
+    const COLOR_HEX = { "'verde'": "#00ff7f", "'azul'": "#00d4ff", "'rojo'": "#ff3333", "'oro'": "#ffd700" };
+
+    // Historial de Sesión (se pierde al cerrar pestaña)
+    let sessionScores = [];
+
+    let gameState = {
+        score: 0,
+        timeLeft: 60,
+        isPlaying: false,
+        currentPacket: null,
+        currentRule: null,
+        timer: null
+    };
+
+    function initGame() {
+        gameState.score = 0;
+        gameState.timeLeft = 60;
+        gameState.isPlaying = true;
+        
+        document.getElementById('overlay').style.display = 'none';
+        document.getElementById('score').textContent = "0000";
+        updateTimer();
+        nextPacket();
+        
+        if (gameState.timer) clearInterval(gameState.timer);
+        gameState.timer = setInterval(() => {
+            gameState.timeLeft--;
+            updateTimer();
+            if (gameState.timeLeft <= 0) endGame();
+        }, 1000);
+    }
+
+    function updateTimer() {
+        const timerEl = document.getElementById('timer');
+        const levelEl = document.getElementById('level');
+        timerEl.textContent = gameState.timeLeft + "s";
+        
+        // Progression Logic
+        if (gameState.timeLeft > 40) {
+            levelEl.textContent = "LEVEL 1 (BASIC)";
+            levelEl.style.color = "var(--accent)";
+            timerEl.style.color = "var(--text)";
+        } else if (gameState.timeLeft > 20) {
+            levelEl.textContent = "LEVEL 2 (DUAL)";
+            levelEl.style.color = "var(--warn)";
+            timerEl.style.color = "var(--warn)";
+        } else {
+            levelEl.textContent = "LEVEL 3 (MAX)";
+            levelEl.style.color = "var(--error)";
+            timerEl.style.color = "var(--error)";
+        }
+    }
+
+    function generateRule() {
+        const props = [
+            { key: 'tipo', vals: TYPES },
+            { key: 'valor', type: 'num' },
+            { key: 'color', vals: COLORS },
+            { key: 'seguro', type: 'bool' }
+        ];
+
+        const getCondition = () => {
+            const p = props[Math.floor(Math.random() * props.length)];
+            if (p.type === 'num') {
+                const ops = [">", "<", "=="];
+                const op = ops[Math.floor(Math.random() * ops.length)];
+                const val = Math.floor(Math.random() * 20);
+                return { text: `valor ${op} ${val}`, fn: (pkt) => eval(`${pkt.valor} ${op} ${val}`) };
+            } else if (p.type === 'bool') {
+                const val = Math.random() > 0.5;
+                return { text: `seguro == ${val ? 'True' : 'False'}`, fn: (pkt) => pkt.seguro === val };
+            } else {
+                const val = p.vals[Math.floor(Math.random() * p.vals.length)];
+                return { text: `${p.key} == ${val}`, fn: (pkt) => pkt[p.key] === val };
+            }
+        };
+
+        // DIFFICULTY PROGRESSION LOGIC
+        // Phase 1: 60s to 40s remaining (First 20s) -> 1 Condition
+        if (gameState.timeLeft > 40) {
+            const c = getCondition();
+            return { text: c.text, eval: c.fn };
+        }
+        
+        // Phase 2: 40s to 20s remaining (Next 20s) -> 2 Conditions
+        else if (gameState.timeLeft > 20) {
+            const c1 = getCondition();
+            const c2 = getCondition();
+            const isAnd = Math.random() > 0.5;
+            return {
+                text: `${c1.text} ${isAnd ? 'and' : 'or'} ${c2.text}`,
+                eval: (pkt) => isAnd ? (c1.fn(pkt) && c2.fn(pkt)) : (c1.fn(pkt) || c2.fn(pkt))
+            };
+        }
+        
+        // Phase 3: 20s to 0s remaining (Last 20s) -> 3 Conditions
+        else {
+            const c1 = getCondition();
+            const c2 = getCondition();
+            const c3 = getCondition();
+            const ops = ['and', 'or'];
+            const op1 = ops[Math.floor(Math.random() * 2)];
+            const op2 = ops[Math.floor(Math.random() * 2)];
+
+            // Logic construction with explicit grouping for player clarity
+            let ruleText = "";
+            let ruleFn = null;
+
+            // Scenario 1: A and B and C
+            if (op1 === 'and' && op2 === 'and') {
+                ruleText = `${c1.text} and ${c2.text} and ${c3.text}`;
+                ruleFn = (p) => c1.fn(p) && c2.fn(p) && c3.fn(p);
+            }
+            // Scenario 2: A or B or C
+            else if (op1 === 'or' && op2 === 'or') {
+                ruleText = `${c1.text} or ${c2.text} or ${c3.text}`;
+                ruleFn = (p) => c1.fn(p) || c2.fn(p) || c3.fn(p);
+            }
+            // Scenario 3: A and B or C -> (A and B) or C
+            else if (op1 === 'and' && op2 === 'or') {
+                ruleText = `(${c1.text} and ${c2.text}) or ${c3.text}`;
+                ruleFn = (p) => (c1.fn(p) && c2.fn(p)) || c3.fn(p);
+            }
+            // Scenario 4: A or B and C -> A or (B and C)
+            else if (op1 === 'or' && op2 === 'and') {
+                ruleText = `${c1.text} or (${c2.text} and ${c3.text})`;
+                ruleFn = (p) => c1.fn(p) || (c2.fn(p) && c3.fn(p));
+            }
+
+            return { text: ruleText, eval: ruleFn };
+        }
+    }
+
+    function nextPacket() {
+        const type = TYPES[Math.floor(Math.random() * TYPES.length)];
+        gameState.currentPacket = {
+            id: "#" + Math.floor(Math.random() * 9000 + 1000),
+            tipo: type,
+            valor: Math.floor(Math.random() * 20),
+            color: COLORS[Math.floor(Math.random() * COLORS.length)],
+            seguro: Math.random() > 0.3
+        };
+
+        gameState.currentRule = generateRule();
+
+        // Update UI
+        document.getElementById('current-rule').textContent = gameState.currentRule.text;
+        document.getElementById('val-id').textContent = gameState.currentPacket.id;
+        document.getElementById('val-type').textContent = gameState.currentPacket.tipo.replace(/'/g, "");
+        document.getElementById('val-num').textContent = gameState.currentPacket.valor;
+        document.getElementById('val-color').textContent = gameState.currentPacket.color.replace(/'/g, "");
+        document.getElementById('val-color').style.color = COLOR_HEX[gameState.currentPacket.color];
+        document.getElementById('val-bool').textContent = gameState.currentPacket.seguro ? "True" : "False";
+        document.getElementById('val-bool').style.color = gameState.currentPacket.seguro ? "var(--glow)" : "var(--error)";
+        
+        const visual = document.getElementById('packet-visual');
+        visual.textContent = EMOJIS[gameState.currentPacket.tipo];
+        visual.style.color = COLOR_HEX[gameState.currentPacket.color];
+    }
+
+    function processDecision(allowed) {
+        if (!gameState.isPlaying) return;
+
+        const isCorrect = gameState.currentRule.eval(gameState.currentPacket) === allowed;
+        const feedbackEl = document.getElementById('feedback-ui');
+        
+        if (isCorrect) {
+            gameState.score += 10;
+            // Bonus for higher levels
+            if(gameState.timeLeft <= 40) gameState.score += 5;
+            if(gameState.timeLeft <= 20) gameState.score += 10;
+
+            feedbackEl.textContent = "✓ ACCESS";
+            feedbackEl.style.color = "var(--glow)";
+        } else {
+            gameState.score = Math.max(0, gameState.score - 15);
+            feedbackEl.textContent = "✗ ERROR";
+            feedbackEl.style.color = "var(--error)";
+            document.getElementById('packet-display').classList.add('shake');
+            setTimeout(() => document.getElementById('packet-display').classList.remove('shake'), 300);
+        }
+
+        document.getElementById('score').textContent = gameState.score.toString().padStart(4, '0');
+        
+        feedbackEl.classList.remove('animate-feedback');
+        void feedbackEl.offsetWidth; // Trigger reflow
+        feedbackEl.classList.add('animate-feedback');
+
+        nextPacket();
+    }
+
+    function endGame() {
+        gameState.isPlaying = false;
+        clearInterval(gameState.timer);
+        
+        // Guardar y calcular puntajes
+        sessionScores.push(gameState.score);
+        const maxScore = Math.max(...sessionScores);
+
+        // Actualizar UI del Overlay
+        document.getElementById('overlay').style.display = 'flex';
+        document.getElementById('intro-text').style.display = 'none'; // Ocultar intro
+        document.getElementById('results-area').style.display = 'flex'; // Mostrar resultados
+        
+        document.getElementById('final-score').textContent = gameState.score;
+        document.getElementById('max-score').textContent = maxScore;
+
+        // Renderizar lista
+        const listEl = document.getElementById('score-list');
+        listEl.innerHTML = ''; // limpiar
+        
+        // Mostrar en orden inverso (más reciente arriba)
+        sessionScores.slice().reverse().forEach((s, index) => {
+            const realIndex = sessionScores.length - 1 - index;
+            const row = document.createElement('div');
+            // Marcar el primer elemento (más reciente) con estilo especial
+            const isLatest = (index === 0);
+            row.className = 'score-row' + (isLatest ? ' latest' : '');
+            
+            row.innerHTML = `
+                <span>INTENTO #${realIndex + 1}</span>
+                <span>${s} PTS</span>
+            `;
+            listEl.appendChild(row);
+        });
+
+        document.querySelector('.btn-start').textContent = "REINTENTAR";
+    }
+</script>
+
+</body>
+</html>

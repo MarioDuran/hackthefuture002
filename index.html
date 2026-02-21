@@ -222,22 +222,25 @@
     const EMOJIS = { "'Data'": "📄", "'Virus'": "👾", "'Admin'": "🔑", "'Null'": "💀" };
     const COLOR_HEX = { "'verde'": "#00ff7f", "'azul'": "#00d4ff", "'rojo'": "#ff3333", "'oro'": "#ffd700" };
 
-    // Historial de Sesión (se pierde al cerrar pestaña)
+    // Historial de Sesión
     let sessionScores = [];
 
+    // Se añadió inCooldown al estado para evitar spam
     let gameState = {
         score: 0,
         timeLeft: 60,
         isPlaying: false,
         currentPacket: null,
         currentRule: null,
-        timer: null
+        timer: null,
+        inCooldown: false
     };
 
     function initGame() {
         gameState.score = 0;
         gameState.timeLeft = 60;
         gameState.isPlaying = true;
+        gameState.inCooldown = false;
         
         document.getElementById('overlay').style.display = 'none';
         document.getElementById('score').textContent = "0000";
@@ -286,7 +289,8 @@
             if (p.type === 'num') {
                 const ops = [">", "<", "=="];
                 const op = ops[Math.floor(Math.random() * ops.length)];
-                const val = Math.floor(Math.random() * 20);
+                // Limitar valor para evitar imposibles estadísticos severos (0 a 19)
+                const val = Math.floor(Math.random() * 18) + 1; 
                 return { text: `valor ${op} ${val}`, fn: (pkt) => eval(`${pkt.valor} ${op} ${val}`) };
             } else if (p.type === 'bool') {
                 const val = Math.random() > 0.5;
@@ -297,14 +301,10 @@
             }
         };
 
-        // DIFFICULTY PROGRESSION LOGIC
-        // Phase 1: 60s to 40s remaining (First 20s) -> 1 Condition
         if (gameState.timeLeft > 40) {
             const c = getCondition();
             return { text: c.text, eval: c.fn };
         }
-        
-        // Phase 2: 40s to 20s remaining (Next 20s) -> 2 Conditions
         else if (gameState.timeLeft > 20) {
             const c1 = getCondition();
             const c2 = getCondition();
@@ -314,8 +314,6 @@
                 eval: (pkt) => isAnd ? (c1.fn(pkt) && c2.fn(pkt)) : (c1.fn(pkt) || c2.fn(pkt))
             };
         }
-        
-        // Phase 3: 20s to 0s remaining (Last 20s) -> 3 Conditions
         else {
             const c1 = getCondition();
             const c2 = getCondition();
@@ -324,26 +322,21 @@
             const op1 = ops[Math.floor(Math.random() * 2)];
             const op2 = ops[Math.floor(Math.random() * 2)];
 
-            // Logic construction with explicit grouping for player clarity
             let ruleText = "";
             let ruleFn = null;
 
-            // Scenario 1: A and B and C
             if (op1 === 'and' && op2 === 'and') {
                 ruleText = `${c1.text} and ${c2.text} and ${c3.text}`;
                 ruleFn = (p) => c1.fn(p) && c2.fn(p) && c3.fn(p);
             }
-            // Scenario 2: A or B or C
             else if (op1 === 'or' && op2 === 'or') {
                 ruleText = `${c1.text} or ${c2.text} or ${c3.text}`;
                 ruleFn = (p) => c1.fn(p) || c2.fn(p) || c3.fn(p);
             }
-            // Scenario 3: A and B or C -> (A and B) or C
             else if (op1 === 'and' && op2 === 'or') {
                 ruleText = `(${c1.text} and ${c2.text}) or ${c3.text}`;
                 ruleFn = (p) => (c1.fn(p) && c2.fn(p)) || c3.fn(p);
             }
-            // Scenario 4: A or B and C -> A or (B and C)
             else if (op1 === 'or' && op2 === 'and') {
                 ruleText = `${c1.text} or (${c2.text} and ${c3.text})`;
                 ruleFn = (p) => c1.fn(p) || (c2.fn(p) && c3.fn(p));
@@ -353,17 +346,35 @@
         }
     }
 
-    function nextPacket() {
+    // Separamos la generación del paquete para poder hacer bucles
+    function createRandomPacket() {
         const type = TYPES[Math.floor(Math.random() * TYPES.length)];
-        gameState.currentPacket = {
+        return {
             id: "#" + Math.floor(Math.random() * 9000 + 1000),
             tipo: type,
             valor: Math.floor(Math.random() * 20),
             color: COLORS[Math.floor(Math.random() * COLORS.length)],
-            seguro: Math.random() > 0.3
+            seguro: Math.random() > 0.5 // Normalizado al 50%
         };
+    }
 
+    function nextPacket() {
         gameState.currentRule = generateRule();
+
+        // 1. Decidir si el juego requiere Permitir(true) o Bloquear(false) de forma equilibrada.
+        const targetAllow = Math.random() < 0.5;
+        
+        let candidatePacket;
+        let attempts = 0;
+
+        // 2. Generar paquetes hasta encontrar uno que satisfaga el resultado deseado.
+        do {
+            candidatePacket = createRandomPacket();
+            attempts++;
+            // Rompemos a los 50 intentos por si la regla generada es lógicamente muy estricta
+        } while (gameState.currentRule.eval(candidatePacket) !== targetAllow && attempts < 50);
+
+        gameState.currentPacket = candidatePacket;
 
         // Update UI
         document.getElementById('current-rule').textContent = gameState.currentRule.text;
@@ -381,7 +392,16 @@
     }
 
     function processDecision(allowed) {
-        if (!gameState.isPlaying) return;
+        // Bloquear si el juego terminó o si estamos en Cooldown
+        if (!gameState.isPlaying || gameState.inCooldown) return;
+
+        // Activar Cooldown
+        gameState.inCooldown = true;
+        const btns = document.querySelectorAll('.controls .btn');
+        btns.forEach(btn => {
+            btn.style.opacity = '0.4';
+            btn.style.pointerEvents = 'none';
+        });
 
         const isCorrect = gameState.currentRule.eval(gameState.currentPacket) === allowed;
         const feedbackEl = document.getElementById('feedback-ui');
@@ -409,33 +429,37 @@
         feedbackEl.classList.add('animate-feedback');
 
         nextPacket();
+
+        // Liberar Cooldown a los 400ms
+        setTimeout(() => {
+            gameState.inCooldown = false;
+            btns.forEach(btn => {
+                btn.style.opacity = '1';
+                btn.style.pointerEvents = 'auto';
+            });
+        }, 400);
     }
 
     function endGame() {
         gameState.isPlaying = false;
         clearInterval(gameState.timer);
         
-        // Guardar y calcular puntajes
         sessionScores.push(gameState.score);
         const maxScore = Math.max(...sessionScores);
 
-        // Actualizar UI del Overlay
         document.getElementById('overlay').style.display = 'flex';
-        document.getElementById('intro-text').style.display = 'none'; // Ocultar intro
-        document.getElementById('results-area').style.display = 'flex'; // Mostrar resultados
+        document.getElementById('intro-text').style.display = 'none'; 
+        document.getElementById('results-area').style.display = 'flex'; 
         
         document.getElementById('final-score').textContent = gameState.score;
         document.getElementById('max-score').textContent = maxScore;
 
-        // Renderizar lista
         const listEl = document.getElementById('score-list');
-        listEl.innerHTML = ''; // limpiar
+        listEl.innerHTML = ''; 
         
-        // Mostrar en orden inverso (más reciente arriba)
         sessionScores.slice().reverse().forEach((s, index) => {
             const realIndex = sessionScores.length - 1 - index;
             const row = document.createElement('div');
-            // Marcar el primer elemento (más reciente) con estilo especial
             const isLatest = (index === 0);
             row.className = 'score-row' + (isLatest ? ' latest' : '');
             
